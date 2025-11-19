@@ -1,0 +1,367 @@
+# ============================================
+# ADIS-Core - .gitignore
+# ============================================
+# This file excludes generated files, dependencies,
+# and sensitive data from version control.
+# Only source code and necessary config files are tracked.
+# ============================================
+
+# ============================================
+# Python
+# ============================================
+
+# Virtual Environment
+venv/
+env/
+ENV/
+.venv/
+env.bak/
+venv.bak/
+
+# Python Cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Distribution / Packaging
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# PyInstaller
+*.manifest
+*.spec
+
+# Unit test / coverage reports
+htmlcov/
+.tox/
+.nox/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+*.py,cover
+.hypothesis/
+.pytest_cache/
+test-results/
+
+# Jupyter Notebook
+.ipynb_checkpoints
+
+# pyenv
+.python-version
+
+# mypy
+.mypy_cache/
+.dmypy.json
+dmypy.json
+
+# Pyre type checker
+.pyre/
+
+# ============================================
+# Environment & Secrets
+# ============================================
+
+# Environment variables (CRITICAL - contains API keys, DB credentials)
+.env
+.env.local
+.env.*.local
+.env.production
+.env.development
+.env.test
+*.env
+
+# Secrets
+secrets/
+*.pem
+*.key
+*.cert
+credentials.json
+service-account.json
+
+# ============================================
+# IDE & Editors
+# ============================================
+
+# VS Code
+.vscode/
+*.code-workspace
+
+# PyCharm / IntelliJ
+.idea/
+*.iml
+*.iws
+*.ipr
+
+# Sublime Text
+*.sublime-project
+*.sublime-workspace
+
+# Vim
+*.swp
+*.swo
+*~
+.vim/
+
+# Emacs
+*~
+\#*\#
+/.emacs.desktop
+/.emacs.desktop.lock
+*.elc
+
+# ============================================
+# OS Files
+# ============================================
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Windows
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+*.stackdump
+[Dd]esktop.ini
+$RECYCLE.BIN/
+*.lnk
+
+# Linux
+*~
+.directory
+.Trash-*
+
+# ============================================
+# Frontend (React/Next.js/Vite)
+# ============================================
+
+# Dependencies
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Build outputs
+dist/
+dist-ssr/
+build/
+.next/
+out/
+.nuxt/
+.output/
+.vite/
+
+# Frontend environment
+frontend/.env
+frontend/.env.local
+frontend/.env.*.local
+frontend/.env.production
+frontend/.env.development
+
+# Frontend cache
+.cache/
+.parcel-cache/
+.turbo/
+.eslintcache
+.stylelintcache
+
+# Frontend logs
+*.log
+logs/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# ============================================
+# Database
+# ============================================
+
+# Local database files
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Database dumps
+*.sql
+*.dump
+
+# ============================================
+# Models & Embeddings
+# ============================================
+
+# Downloaded models (too large for git)
+models/
+*.bin
+*.safetensors
+*.onnx
+*.pt
+*.pth
+*.ckpt
+*.h5
+*.pb
+
+# Embedding cache
+.embedding_cache/
+embedding_cache/
+
+# Hugging Face cache
+.cache/
+huggingface/
+transformers_cache/
+
+# ============================================
+# Logs & Temporary Files
+# ============================================
+
+# Logs
+*.log
+logs/
+*.log.*
+log/
+
+# Temporary files
+*.tmp
+*.temp
+*.bak
+*.swp
+*.swo
+*~
+.tmp/
+temp/
+
+# ============================================
+# Data & Collections
+# ============================================
+
+# Collected data (if stored locally)
+data/
+collections/
+scraped_data/
+*.csv
+*.json
+*.parquet
+
+# Keep example/test data if needed
+!tests/fixtures/
+!tests/data/
+!example_data/
+
+# ============================================
+# Playwright & Browser
+# ============================================
+
+# Playwright
+.playwright/
+playwright-report/
+test-results/
+
+# Browser downloads
+downloads/
+*.crx
+*.pem
+
+# ============================================
+# Milvus & Vector DB
+# ============================================
+
+# Local Milvus data
+milvus_data/
+*.milvus
+
+# ============================================
+# Documentation Build
+# ============================================
+
+# Sphinx
+docs/_build/
+docs/.doctrees/
+
+# MkDocs
+site/
+
+# ============================================
+# Project Specific
+# ============================================
+
+# Screenshots (if not needed in repo)
+screenshots/
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.svg
+!logo.svg
+!favicon.ico
+
+# Videos
+*.mp4
+*.avi
+*.mov
+*.webm
+
+# Archives
+*.zip
+*.tar
+*.tar.gz
+*.rar
+*.7z
+
+# ============================================
+# Keep These Files (Important!)
+# ============================================
+
+# Configuration templates (without secrets)
+!.env.example
+!.env.template
+!config.example.py
+
+# Documentation (keep all .md files)
+!*.md
+
+# Requirements (keep for dependency management)
+!requirements.txt
+!requirements-dev.txt
+!package.json
+!package-lock.json
+
+# README and important files
+!README.md
+!README.txt
+!LICENSE
+!.gitignore
+
+# ============================================
+# End of .gitignore
+# ============================================
+

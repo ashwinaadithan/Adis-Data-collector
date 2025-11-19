@@ -1,0 +1,232 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+    :root {
+        --background: 210 11% 96%;
+        --foreground: 222 47% 11%;
+        --card: 0 0% 100%;
+        --card-foreground: 222 47% 11%;
+        --popover: 0 0% 100%;
+        --popover-foreground: 222 47% 11%;
+        --primary: 220 76% 48%;
+        --primary-foreground: 0 0% 100%;
+        --secondary: 220 14% 91%;
+        --secondary-foreground: 222 47% 11%;
+        --muted: 220 14% 91%;
+        --muted-foreground: 220 8% 46%;
+        --accent: 180 76% 48%;
+        --accent-foreground: 222 47% 11%;
+        --destructive: 0 84% 60%;
+        --destructive-foreground: 0 0% 100%;
+        --success: 142 71% 45%;
+        --success-foreground: 0 0% 100%;
+        --warning: 38 92% 50%;
+        --warning-foreground: 0 0% 100%;
+        --border: 220 13% 91%;
+        --input: 220 13% 91%;
+        --ring: 220 76% 48%;
+        --radius: 0.5rem;
+
+        /* Dark theme colors (will be default) */
+        --chart-1: 220 70% 50%;
+        --chart-2: 160 60% 45%;
+        --chart-3: 30 80% 55%;
+        --chart-4: 280 65% 60%;
+        --chart-5: 340 75% 55%;
+    }
+
+    .dark {
+        /* Deep dark background for professional look */
+        --background: 222 47% 7%;
+        --foreground: 210 40% 96%;
+        
+        /* Card with slight elevation */
+        --card: 217 33% 12%;
+        --card-foreground: 210 40% 96%;
+        
+        /* Popover */
+        --popover: 217 33% 12%;
+        --popover-foreground: 210 40% 96%;
+        
+        /* Primary: Vibrant cyan for AI/tech theme */
+        --primary: 180 76% 52%;
+        --primary-foreground: 222 47% 7%;
+        
+        /* Secondary: Deep blue-gray */
+        --secondary: 217 33% 17%;
+        --secondary-foreground: 210 40% 96%;
+        
+        /* Muted elements */
+        --muted: 217 33% 17%;
+        --muted-foreground: 215 20% 65%;
+        
+        /* Accent: Teal for highlights */
+        --accent: 177 60% 42%;
+        --accent-foreground: 210 40% 96%;
+        
+        /* Status colors */
+        --destructive: 0 62% 50%;
+        --destructive-foreground: 210 40% 96%;
+        --success: 142 76% 45%;
+        --success-foreground: 210 40% 96%;
+        --warning: 38 92% 50%;
+        --warning-foreground: 222 47% 7%;
+        
+        /* Borders and inputs */
+        --border: 217 33% 20%;
+        --input: 217 33% 20%;
+        --ring: 180 76% 52%;
+
+        /* Agent status colors */
+        --agent-idle: 215 20% 50%;
+        --agent-working: 180 76% 52%;
+        --agent-complete: 142 76% 45%;
+        --agent-failed: 0 62% 50%;
+        
+        /* Confidence levels */
+        --confidence-high: 142 76% 45%;
+        --confidence-medium: 38 92% 50%;
+        --confidence-low: 0 62% 50%;
+        
+        /* Gradients */
+        --gradient-primary: linear-gradient(135deg, hsl(180 76% 52%) 0%, hsl(220 76% 48%) 100%);
+        --gradient-subtle: linear-gradient(180deg, hsl(222 47% 7%) 0%, hsl(217 33% 12%) 100%);
+        --gradient-glow: radial-gradient(circle at 50% 0%, hsl(180 76% 52% / 0.15) 0%, transparent 50%);
+        
+        /* Shadows */
+        --shadow-sm: 0 1px 2px 0 hsl(222 47% 7% / 0.5);
+        --shadow-md: 0 4px 6px -1px hsl(222 47% 7% / 0.5);
+        --shadow-lg: 0 10px 15px -3px hsl(222 47% 7% / 0.5);
+        --shadow-glow: 0 0 20px hsl(180 76% 52% / 0.3);
+        
+        /* Animations */
+        --transition-smooth: 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+}
+
+@layer base {
+    * {
+        @apply border-border;
+    }
+
+    body {
+        @apply bg-background text-foreground;
+        font-feature-settings: "rlig" 1, "calt" 1;
+    }
+
+    /* Default to dark mode */
+    :root {
+        color-scheme: dark;
+    }
+}
+
+/* Custom scrollbar for dark theme */
+@layer components {
+    .custom-scrollbar::-webkit-scrollbar {
+        width: 8px;
+        height: 8px;
+    }
+
+    .custom-scrollbar::-webkit-scrollbar-track {
+        background: hsl(var(--background));
+    }
+
+    .custom-scrollbar::-webkit-scrollbar-thumb {
+        background: hsl(var(--muted));
+        border-radius: 4px;
+    }
+
+    .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+        background: hsl(var(--muted-foreground));
+    }
+
+    /* Glow effect for primary elements */
+    .glow-primary {
+        box-shadow: 0 0 20px hsl(var(--primary) / 0.3);
+    }
+
+    /* Agent status indicators */
+    .agent-idle {
+        background-color: hsl(var(--agent-idle));
+    }
+
+    .agent-working {
+        background-color: hsl(var(--agent-working));
+        animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    }
+
+    .agent-complete {
+        background-color: hsl(var(--agent-complete));
+    }
+
+    .agent-failed {
+        background-color: hsl(var(--agent-failed));
+    }
+
+    /* Smooth transitions */
+    .smooth-transition {
+        transition: all var(--transition-smooth);
+    }
+}
+
+/* Typography - Space Grotesk for headings, Inter for body */
+@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&display=swap');
+
+@layer base {
+    h1, h2, h3, h4, h5, h6 {
+        font-family: 'Space Grotesk', sans-serif;
+    }
+
+    body {
+        font-family: 'Inter', sans-serif;
+    }
+}
+
+/* Animations */
+@keyframes pulse {
+    0%, 100% {
+        opacity: 1;
+    }
+    50% {
+        opacity: 0.5;
+    }
+}
+
+@keyframes slideIn {
+    from {
+        transform: translateX(-10px);
+        opacity: 0;
+    }
+    to {
+        transform: translateX(0);
+        opacity: 1;
+    }
+}
+
+@keyframes fadeIn {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
+
+.animate-slide-in {
+    animation: slideIn 0.3s ease-out;
+}
+
+.animate-fade-in {
+    animation: fadeIn 0.3s ease-out;
+}
+
+/* Code blocks */
+code {
+    font-family: 'Fira Code', 'Courier New', monospace;
+    background-color: hsl(var(--muted));
+    padding: 0.2rem 0.4rem;
+    border-radius: 0.25rem;
+    font-size: 0.875rem;
+}
