@@ -4,105 +4,59 @@
 
 @layer base {
     :root {
-        --background: 210 11% 96%;
-        --foreground: 222 47% 11%;
+        /* Light Mode (Clean, Professional) */
+        --background: 0 0% 100%;
+        --foreground: 240 10% 3.9%;
         --card: 0 0% 100%;
-        --card-foreground: 222 47% 11%;
+        --card-foreground: 240 10% 3.9%;
         --popover: 0 0% 100%;
-        --popover-foreground: 222 47% 11%;
-        --primary: 220 76% 48%;
-        --primary-foreground: 0 0% 100%;
-        --secondary: 220 14% 91%;
-        --secondary-foreground: 222 47% 11%;
-        --muted: 220 14% 91%;
-        --muted-foreground: 220 8% 46%;
-        --accent: 180 76% 48%;
-        --accent-foreground: 222 47% 11%;
-        --destructive: 0 84% 60%;
-        --destructive-foreground: 0 0% 100%;
-        --success: 142 71% 45%;
-        --success-foreground: 0 0% 100%;
-        --warning: 38 92% 50%;
-        --warning-foreground: 0 0% 100%;
-        --border: 220 13% 91%;
-        --input: 220 13% 91%;
-        --ring: 220 76% 48%;
+        --popover-foreground: 240 10% 3.9%;
+        --primary: 240 5.9% 10%;
+        --primary-foreground: 0 0% 98%;
+        --secondary: 240 4.8% 95.9%;
+        --secondary-foreground: 240 5.9% 10%;
+        --muted: 240 4.8% 95.9%;
+        --muted-foreground: 240 3.8% 46.1%;
+        --accent: 240 4.8% 95.9%;
+        --accent-foreground: 240 5.9% 10%;
+        --destructive: 0 84.2% 60.2%;
+        --destructive-foreground: 0 0% 98%;
+        --border: 240 5.9% 90%;
+        --input: 240 5.9% 90%;
+        --ring: 240 5.9% 10%;
         --radius: 0.5rem;
-
-        /* Dark theme colors (will be default) */
-        --chart-1: 220 70% 50%;
-        --chart-2: 160 60% 45%;
-        --chart-3: 30 80% 55%;
-        --chart-4: 280 65% 60%;
-        --chart-5: 340 75% 55%;
     }
 
     .dark {
-        /* Deep dark background for professional look */
-        --background: 222 47% 7%;
-        --foreground: 210 40% 96%;
-        
-        /* Card with slight elevation */
-        --card: 217 33% 12%;
-        --card-foreground: 210 40% 96%;
-        
-        /* Popover */
-        --popover: 217 33% 12%;
-        --popover-foreground: 210 40% 96%;
-        
-        /* Primary: Vibrant cyan for AI/tech theme */
-        --primary: 180 76% 52%;
-        --primary-foreground: 222 47% 7%;
-        
-        /* Secondary: Deep blue-gray */
-        --secondary: 217 33% 17%;
-        --secondary-foreground: 210 40% 96%;
-        
-        /* Muted elements */
-        --muted: 217 33% 17%;
-        --muted-foreground: 215 20% 65%;
-        
-        /* Accent: Teal for highlights */
-        --accent: 177 60% 42%;
-        --accent-foreground: 210 40% 96%;
-        
-        /* Status colors */
-        --destructive: 0 62% 50%;
-        --destructive-foreground: 210 40% 96%;
-        --success: 142 76% 45%;
-        --success-foreground: 210 40% 96%;
-        --warning: 38 92% 50%;
-        --warning-foreground: 222 47% 7%;
-        
-        /* Borders and inputs */
-        --border: 217 33% 20%;
-        --input: 217 33% 20%;
-        --ring: 180 76% 52%;
+        /* Sophisticated Dark Mode (Zinc/Slate based - Vercel/Linear style) */
+        --background: 240 10% 3.9%;
+        /* #09090b */
+        --foreground: 0 0% 98%;
 
-        /* Agent status colors */
-        --agent-idle: 215 20% 50%;
-        --agent-working: 180 76% 52%;
-        --agent-complete: 142 76% 45%;
-        --agent-failed: 0 62% 50%;
-        
-        /* Confidence levels */
-        --confidence-high: 142 76% 45%;
-        --confidence-medium: 38 92% 50%;
-        --confidence-low: 0 62% 50%;
-        
-        /* Gradients */
-        --gradient-primary: linear-gradient(135deg, hsl(180 76% 52%) 0%, hsl(220 76% 48%) 100%);
-        --gradient-subtle: linear-gradient(180deg, hsl(222 47% 7%) 0%, hsl(217 33% 12%) 100%);
-        --gradient-glow: radial-gradient(circle at 50% 0%, hsl(180 76% 52% / 0.15) 0%, transparent 50%);
-        
-        /* Shadows */
-        --shadow-sm: 0 1px 2px 0 hsl(222 47% 7% / 0.5);
-        --shadow-md: 0 4px 6px -1px hsl(222 47% 7% / 0.5);
-        --shadow-lg: 0 10px 15px -3px hsl(222 47% 7% / 0.5);
-        --shadow-glow: 0 0 20px hsl(180 76% 52% / 0.3);
-        
-        /* Animations */
-        --transition-smooth: 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        --card: 240 10% 3.9%;
+        --card-foreground: 0 0% 98%;
+
+        --popover: 240 10% 3.9%;
+        --popover-foreground: 0 0% 98%;
+
+        --primary: 0 0% 98%;
+        --primary-foreground: 240 5.9% 10%;
+
+        --secondary: 240 3.7% 15.9%;
+        --secondary-foreground: 0 0% 98%;
+
+        --muted: 240 3.7% 15.9%;
+        --muted-foreground: 240 5% 64.9%;
+
+        --accent: 240 3.7% 15.9%;
+        --accent-foreground: 0 0% 98%;
+
+        --destructive: 0 62.8% 30.6%;
+        --destructive-foreground: 0 0% 98%;
+
+        --border: 240 3.7% 15.9%;
+        --input: 240 3.7% 15.9%;
+        --ring: 240 4.9% 83.9%;
     }
 }
 
@@ -112,121 +66,102 @@
     }
 
     body {
-        @apply bg-background text-foreground;
+        @apply bg-background text-foreground antialiased;
         font-feature-settings: "rlig" 1, "calt" 1;
-    }
-
-    /* Default to dark mode */
-    :root {
-        color-scheme: dark;
     }
 }
 
-/* Custom scrollbar for dark theme */
 @layer components {
+
+    /* 
+     Modern Card
+     - Clean, solid background with subtle border
+     - No excessive blur or transparency
+  */
+    .glass-panel {
+        @apply bg-card border border-border shadow-sm;
+    }
+
+    /* 
+     Modern Button
+     - Solid, high contrast, refined hover state
+  */
+    .cmd-button {
+        @apply inline-flex items-center justify-center rounded-md text-sm font-medium ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 bg-primary text-primary-foreground hover:bg-primary/90 h-10 px-4 py-2;
+    }
+
+    .cmd-button-secondary {
+        @apply inline-flex items-center justify-center rounded-md text-sm font-medium ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 border border-input bg-background hover:bg-accent hover:text-accent-foreground h-10 px-4 py-2;
+    }
+
+    /* Typography Utilities */
+    .text-balance {
+        text-wrap: balance;
+    }
+
+    /* Enhanced Scrollbar */
     .custom-scrollbar::-webkit-scrollbar {
         width: 8px;
         height: 8px;
     }
 
     .custom-scrollbar::-webkit-scrollbar-track {
-        background: hsl(var(--background));
+        @apply bg-muted/20 rounded-full;
+        margin: 4px;
     }
 
     .custom-scrollbar::-webkit-scrollbar-thumb {
-        background: hsl(var(--muted));
-        border-radius: 4px;
+        @apply bg-gradient-to-b from-muted-foreground/30 to-muted-foreground/50 rounded-full border-2 border-background/50;
+        transition: all 0.3s ease;
     }
 
     .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-        background: hsl(var(--muted-foreground));
+        @apply from-muted-foreground/50 to-muted-foreground/70;
     }
 
-    /* Glow effect for primary elements */
-    .glow-primary {
-        box-shadow: 0 0 20px hsl(var(--primary) / 0.3);
+    /* Global smooth scrolling */
+    * {
+        scroll-behavior: smooth;
     }
 
-    /* Agent status indicators */
-    .agent-idle {
-        background-color: hsl(var(--agent-idle));
+    /* Database table specific scrollbar */
+    .database-scroll::-webkit-scrollbar {
+        width: 10px;
+        height: 10px;
     }
 
-    .agent-working {
-        background-color: hsl(var(--agent-working));
-        animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    .database-scroll::-webkit-scrollbar-track {
+        @apply bg-background/50 rounded-lg;
+        margin: 8px;
     }
 
-    .agent-complete {
-        background-color: hsl(var(--agent-complete));
+    .database-scroll::-webkit-scrollbar-thumb {
+        @apply bg-gradient-to-b from-primary/20 to-primary/40 rounded-lg border-2 border-background/30;
+        transition: all 0.3s ease;
     }
 
-    .agent-failed {
-        background-color: hsl(var(--agent-failed));
-    }
-
-    /* Smooth transitions */
-    .smooth-transition {
-        transition: all var(--transition-smooth);
+    .database-scroll::-webkit-scrollbar-thumb:hover {
+        @apply from-primary/40 to-primary/60;
     }
 }
 
-/* Typography - Space Grotesk for headings, Inter for body */
-@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&display=swap');
+/* Typography - Inter (Standard for Modern UI) */
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
 
 @layer base {
-    h1, h2, h3, h4, h5, h6 {
-        font-family: 'Space Grotesk', sans-serif;
+
+    h1,
+    h2,
+    h3,
+    h4,
+    h5,
+    h6 {
+        font-family: 'Inter', sans-serif;
+        letter-spacing: -0.025em;
+        /* Tight tracking for headings */
     }
 
     body {
         font-family: 'Inter', sans-serif;
     }
-}
-
-/* Animations */
-@keyframes pulse {
-    0%, 100% {
-        opacity: 1;
-    }
-    50% {
-        opacity: 0.5;
-    }
-}
-
-@keyframes slideIn {
-    from {
-        transform: translateX(-10px);
-        opacity: 0;
-    }
-    to {
-        transform: translateX(0);
-        opacity: 1;
-    }
-}
-
-@keyframes fadeIn {
-    from {
-        opacity: 0;
-    }
-    to {
-        opacity: 1;
-    }
-}
-
-.animate-slide-in {
-    animation: slideIn 0.3s ease-out;
-}
-
-.animate-fade-in {
-    animation: fadeIn 0.3s ease-out;
-}
-
-/* Code blocks */
-code {
-    font-family: 'Fira Code', 'Courier New', monospace;
-    background-color: hsl(var(--muted));
-    padding: 0.2rem 0.4rem;
-    border-radius: 0.25rem;
-    font-size: 0.875rem;
 }

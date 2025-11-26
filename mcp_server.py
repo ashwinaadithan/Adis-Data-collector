@@ -13,29 +13,68 @@ Features:
 import asyncio
 import json
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any, Dict, List, Optional
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, APIRouter
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, APIRouter, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from sqlalchemy import select, func, desc
 from rag_query import query, get_rag_engine
 from graph.workflow import compile_workflow
 from graph.state import AgentState, Intent
-from config.settings import get_settings
+from agents.supervisor_agent import SupervisorAgent
+from db.neon_client import get_session
+from db.models import Source, Item, Session as DBSession, Trace
+from sqlalchemy import select, func, delete
+from sqlalchemy.exc import IntegrityError
+from datetime import datetime, timedelta
 from utils.logger import get_logger
-from core.db import get_session
-from db.models import Item
+from utils.websocket_logger import get_websocket_processor
 from core.model_mesh import get_model_mesh
+from config.settings import get_settings
 
 logger = get_logger(__name__)
 settings = get_settings()
+
+# ===== LIFESPAN CONTEXT MANAGER =====
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Lifespan context manager for startup and shutdown events"""
+    # Startup
+    logger.info("mcp_server_starting")
+    
+    # Initialize database tables
+    try:
+        from core.db import init_db
+        await init_db()
+        logger.info("database_tables_initialized")
+    except Exception as e:
+        logger.warning("database_init_failed", error=str(e))
+    
+    # Initialize RAG engine
+    try:
+        engine = get_rag_engine()
+        await engine.initialize()
+        logger.info("rag_engine_initialized")
+    except Exception as e:
+        logger.warning("rag_engine_init_failed", error=str(e))
+    
+    logger.info("mcp_server_ready", port=8000)
+    
+    yield
+    
+    # Shutdown (if needed)
+    logger.info("mcp_server_shutting_down")
+
 
 # FastAPI app
 app = FastAPI(
     title="ADIS-Core MCP Server",
     description="Model Context Protocol server for RAG-powered data access",
     version="1.0.0",
+    lifespan=lifespan,
 )
 
 # CORS middleware - Allow all origins for development
@@ -88,16 +127,17 @@ class MCPSearchRequest(BaseModel):
     query: str = Field(..., description="Natural language search query")
     search_type: str = Field(default="hybrid", description="Search type: semantic, keyword, or hybrid")
     limit: int = Field(default=5, ge=1, le=50, description="Max results to return")
-    category: Optional[str] = Field(default=None, description="Category filter (laptops, anime, etc.)")
+    category: Optional[str] = Field(default=None, description="Category filter")
     format_for_llm: bool = Field(default=True, description="Format results for LLM context")
 
 
 class MCPCollectRequest(BaseModel):
-    """MCP data collection request"""
-    query: str = Field(..., description="What data to collect (e.g., 'laptops under 40000')")
-    fields: List[str] = Field(default=["name", "price", "specs"], description="Fields to extract")
+    """MCP collect request - matches frontend format"""
+    query: str = Field(..., description="What data to collect")
+    session_id: Optional[str] = Field(default=None, description="Session ID to link data to")
     max_records: int = Field(default=50, ge=1, le=200, description="Max records to collect")
-    context: Optional[str] = Field(default=None, description="Additional context")
+    context: Optional[str] = Field(default="general", description="Data context/category")
+    fields: List[str] = Field(default_factory=lambda: ["name", "description", "price"], description="Fields to extract")
 
 
 class MCPStatsRequest(BaseModel):
@@ -120,15 +160,30 @@ class MCPResponse(BaseModel):
 class CollectionRequest(BaseModel):
     """Frontend collection request format"""
     query: str
-    context: str = "general"
-    required_fields: List[str]
+    context: Optional[str] = "general"
+    required_fields: Optional[List[str]] = Field(default_factory=lambda: ["name", "description", "price"])
     max_records: int = 50
+    session_id: Optional[str] = None
 
 class CollectionResponse(BaseModel):
     """Frontend collection response format"""
     task_id: str
     status: str
     message: str
+    session_id: Optional[str] = None
+
+
+class SessionCreateRequest(BaseModel):
+    """Request to create a new session"""
+    title: str = Field(..., min_length=1, max_length=255)
+
+
+class SessionResponse(BaseModel):
+    """Session response format"""
+    id: str
+    title: str
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
 
 
 # ===== API ROUTER FOR FRONTEND =====
@@ -158,6 +213,8 @@ async def root():
             "context_formatting",
         ]
     }
+
+
 
 
 @app.post("/mcp/search", response_model=MCPResponse)
@@ -474,122 +531,184 @@ async def mcp_tools():
 
 # ===== FRONTEND API ENDPOINTS =====
 
-@api_router.post("/mcp/collect")
-async def api_collect(request: CollectionRequest):
-    """Frontend-compatible collection endpoint"""
+# Session endpoints
+@api_router.post("/sessions", response_model=SessionResponse)
+async def create_session_endpoint(request: SessionCreateRequest):
+    """Create a new session"""
     try:
-        task_id = str(uuid.uuid4())
-        logger.info("frontend_collection_started", task_id=task_id, query=request.query)
+        from db.neon_client import create_session
+        session_id = await create_session(request.title)
         
-        initial_state = AgentState(
-            task_id=task_id,
-            trace_id=str(uuid.uuid4()),
-            intent=Intent(
-                query=request.query,
-                context=request.context,
-                required_fields=request.required_fields,
-                max_records=request.max_records,
-            ),
-        )
-        
-        workflow = compile_workflow()
-        asyncio.create_task(run_collection_with_broadcast(task_id, workflow, initial_state))
-        
-        return CollectionResponse(
-            task_id=task_id,
-            status="running",
-            message="Collection started successfully"
-        )
+        # Fetch the created session to return full details
+        async with get_session() as session:
+            stmt = select(Session).where(Session.id == session_id)
+            result = await session.execute(stmt)
+            db_session = result.scalar_one_or_none()
+            
+            if db_session:
+                return SessionResponse(
+                    id=db_session.id,
+                    title=db_session.title,
+                    created_at=db_session.created_at.isoformat() if db_session.created_at else None,
+                    updated_at=db_session.updated_at.isoformat() if db_session.updated_at else None,
+                )
+            else:
+                # Fallback if session not found immediately
+                return SessionResponse(
+                    id=session_id,
+                    title=request.title,
+                    created_at=None,
+                    updated_at=None,
+                )
     except Exception as e:
-        logger.error("frontend_collection_failed", error=str(e))
+        logger.error("session_creation_failed", error=str(e))
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@api_router.get("/sessions", response_model=List[SessionResponse])
+async def list_sessions_endpoint(limit: int = 20, offset: int = 0):
+    """List all sessions"""
+    try:
+        from db.neon_client import get_sessions
+        sessions = await get_sessions(limit=limit, offset=offset)
+        return [SessionResponse(**s) for s in sessions]
+    except Exception as e:
+        logger.error("session_list_failed", error=str(e))
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@api_router.get("/sessions/{session_id}/records")
+async def get_session_records_endpoint(session_id: str):
+    """Get all records for a session"""
+    try:
+        # Validate session_id - reject "undefined" string
+        if session_id == "undefined" or session_id == "null":
+            raise HTTPException(status_code=400, detail="Invalid session_id")
+        
+        from db.neon_client import get_session_items
+        records = await get_session_items(session_id)
+        return {"records": records, "count": len(records)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("session_records_failed", session_id=session_id, error=str(e))
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# REMOVED DUPLICATE - Using the proper implementation below with BackgroundTasks
 
 
 async def run_collection_with_broadcast(task_id: str, workflow, initial_state: AgentState):
     """Run collection and broadcast real-time progress"""
+    import structlog
+    
+    # Define callback for real-time updates
+    # Capture the loop from the current async context
+    try:
+        main_loop = asyncio.get_running_loop()
+    except RuntimeError:
+        main_loop = asyncio.new_event_loop()
+
+    def broadcast_log_event(event_dict):
+        """Callback to broadcast log events via WebSocket"""
+        try:
+            event = event_dict.get('event')
+            if not event:
+                return
+
+            # Helper to send async message
+            async def _send(msg):
+                try:
+                    await manager.send_message(task_id, msg)
+                except Exception as e:
+                    print(f"WebSocket send error: {e}")
+
+            # Schedule task on the main loop safely
+            asyncio.run_coroutine_threadsafe(_send({
+                "type": "log_event_proxy", 
+                "event_data": event_dict
+            }), main_loop)
+            
+            # Construct specific messages
+            if event == "agent_run_start":
+                agent_id = event_dict.get('agent_id', 'unknown')
+                agent_name = agent_id.replace("Agent", "").lower()
+                asyncio.run_coroutine_threadsafe(_send({
+                    "type": "agent_status",
+                    "agent": agent_name,
+                    "status": "working",
+                    "message": f"{agent_id} started processing",
+                    "progress": 0.5
+                }), main_loop)
+                
+            elif event == "agent_run_complete":
+                agent_id = event_dict.get('agent_id', 'unknown')
+                duration = event_dict.get('duration', 0)
+                agent_name = agent_id.replace("Agent", "").lower()
+                asyncio.run_coroutine_threadsafe(_send({
+                    "type": "agent_status",
+                    "agent": agent_name,
+                    "status": "complete",
+                    "message": f"{agent_id} completed in {duration:.1f}s",
+                    "progress": 1.0
+                }), main_loop)
+                
+            elif event == "tavily_search_success":
+                count = event_dict.get('count', 0)
+                asyncio.run_coroutine_threadsafe(_send({
+                    "type": "agent_status",
+                    "agent": "search",
+                    "status": "complete",
+                    "message": f"Found {count} sources",
+                    "progress": 1.0,
+                    "sourcesFound": count
+                }), main_loop)
+                
+            elif event == "source_found":
+                asyncio.run_coroutine_threadsafe(_send({
+                    "type": "source",
+                    "url": event_dict.get('url', ''),
+                    "title": event_dict.get('title', ''),
+                    "snippet": event_dict.get('snippet', ''),
+                    "status": "verified"
+                }), main_loop)
+
+        except Exception as e:
+            print(f"Broadcast callback error: {e}")
+            
+    # Hot-patch structlog to add our processor
+    # This ensures it works even if utils/logger.py wasn't reloaded
+    def local_broadcast_processor(logger, method_name, event_dict):
+        broadcast_log_event(event_dict)
+        return event_dict
+        
+    # Get current processors and append ours
+    try:
+        current_config = structlog.get_config()
+        original_processors = current_config.get("processors", [])
+        # Avoid adding duplicate processors if called multiple times
+        if local_broadcast_processor not in original_processors:
+            # Add before the renderer (usually last)
+            new_processors = original_processors[:-1] + [local_broadcast_processor] + original_processors[-1:]
+            structlog.configure(processors=new_processors)
+    except Exception as e:
+        print(f"Structlog patch error: {e}")
+
     try:
         # Send initial status
         await manager.send_message(task_id, {
             "type": "agent_status",
             "agent": "supervisor",
-            "status": "working",
+            "status": "starting",
             "message": "Initializing collection workflow",
             "progress": 0.1
         })
         
-        await manager.send_message(task_id, {
-            "type": "log",
-            "level": "info",
-            "agent": "supervisor",
-            "message": f"🎯 Starting collection for query: {initial_state.intent.query}",
-            "timestamp": datetime.now().isoformat(),
-            "metadata": {
-                "query": initial_state.intent.query,
-                "context": initial_state.intent.context,
-                "max_records": initial_state.intent.max_records,
-                "required_fields": initial_state.intent.required_fields
-            }
-        })
+        # Run workflow - events will be broadcast via callback
+        final_state = await workflow.ainvoke(initial_state)
         
-        await manager.send_message(task_id, {
-            "type": "agent_communication",
-            "from": "system",
-            "to": "supervisor",
-            "message": "Initializing multi-agent workflow",
-            "action": "workflow_start",
-            "timestamp": datetime.now().isoformat()
-        })
-        
-        await manager.send_message(task_id, {
-            "type": "log",
-            "level": "info",
-            "agent": "supervisor",
-            "message": "🧠 Supervisor Agent: Analyzing query intent and planning workflow orchestration",
-            "timestamp": datetime.now().isoformat()
-        })
-        
-        # Simulate agent progression with real-time updates
-        import asyncio
-        
-        # Start workflow
-        workflow_task = asyncio.create_task(workflow.ainvoke(initial_state))
-        
-        # Track which agents we've reported on
-        reported_agents = set()
-        agent_sequence = ["supervisor", "search", "verifier", "collector", "storage"]
-        current_agent_idx = 0
-        
-        # Monitor progress while workflow runs
-        while not workflow_task.done():
-            await asyncio.sleep(3)  # Check every 3 seconds
-            
-            # Simulate progressive agent updates based on time elapsed
-            if current_agent_idx < len(agent_sequence):
-                agent = agent_sequence[current_agent_idx]
-                
-                if agent not in reported_agents:
-                    # Send agent working status
-                    await manager.send_message(task_id, {
-                        "type": "agent_status",
-                        "agent": agent,
-                        "status": "working",
-                        "message": f"{agent.capitalize()} agent processing...",
-                        "progress": 0.5
-                    })
-                    
-                    await manager.send_message(task_id, {
-                        "type": "log",
-                        "level": "info",
-                        "agent": agent,
-                        "message": f"{agent.capitalize()} agent started processing",
-                        "timestamp": datetime.now().isoformat()
-                    })
-                    
-                    reported_agents.add(agent)
-                    current_agent_idx += 1
-        
-        # Get final state
-        final_state = await workflow_task
+        # Restore logic moved to end
+
         
         # Extract results - handle both dict and AgentState
         if isinstance(final_state, dict):
@@ -653,6 +772,16 @@ async def run_collection_with_broadcast(task_id: str, workflow, initial_state: A
                 "progress": 1.0,
                 "sourcesFound": len(candidate_sources)
             })
+            
+            # Broadcast individual sources for SourceStream UI
+            for source in candidate_sources:
+                await manager.send_message(task_id, {
+                    "type": "source",
+                    "url": getattr(source, 'url', ''),
+                    "title": getattr(source, 'name', ''),
+                    "snippet": getattr(source, 'meta_data', {}).get('snippet', '') if hasattr(source, 'meta_data') else '',
+                    "status": "verified"
+                })
             
             await manager.send_message(task_id, {
                 "type": "agent_communication",
@@ -920,13 +1049,86 @@ async def run_collection_with_broadcast(task_id: str, workflow, initial_state: A
             "timestamp": datetime.now().isoformat()
         })
 
+    finally:
+        # Restore original processors to avoid leak
+        try:
+            if 'original_processors' in locals():
+                structlog.configure(processors=original_processors)
+        except Exception:
+            pass
+
+
+@api_router.post("/mcp/collect", response_model=CollectionResponse)
+async def api_collect(request: CollectionRequest, background_tasks: BackgroundTasks):
+    """Start a data collection task - Frontend-compatible endpoint"""
+    try:
+        task_id = str(uuid.uuid4())
+        session_id = request.session_id
+        
+        # Validate session_id - reject "undefined" string
+        if session_id == "undefined" or session_id == "null" or not session_id:
+            session_id = None
+        
+        # Create session if not provided
+        if not session_id:
+            from db.neon_client import create_session
+            # Generate a title from the query
+            title = request.query[:50] + "..." if len(request.query) > 50 else request.query
+            session_id = await create_session(title)
+        
+        logger.info("collection_requested", task_id=task_id, query=request.query, session_id=session_id)
+        
+        # Create initial state with all required fields
+        initial_state = AgentState(
+            task_id=task_id,
+            session_id=session_id,
+            trace_id=str(uuid.uuid4()),
+            messages=[("user", request.query)],
+            query=request.query,
+            intent=Intent(
+                query=request.query,
+                context=request.context or "general",
+                required_fields=request.required_fields or ["name", "description", "price"],
+                max_records=request.max_records or 50
+            )
+        )
+        
+        # Compile workflow
+        workflow = compile_workflow()
+        
+        # Start background task with proper FastAPI BackgroundTasks
+        background_tasks.add_task(run_collection_with_broadcast, task_id, workflow, initial_state)
+        
+        logger.info("collection_started_background", task_id=task_id, session_id=session_id)
+        
+        return CollectionResponse(
+            task_id=task_id,
+            status="started",
+            message="Collection started successfully",
+            session_id=session_id
+        )
+    except Exception as e:
+        logger.error("collection_start_failed", error=str(e), query=request.query)
+        raise HTTPException(status_code=500, detail=str(e))
+
 
 @api_router.get("/mcp/browse")
 async def api_browse(page: int = 1, limit: int = 20, category: Optional[str] = None, search: Optional[str] = None):
     """Browse collected records with pagination and search"""
     try:
         async with get_session() as session:
-            query_stmt = select(Item)
+            # Select only columns that exist - use explicit column selection to avoid session_id issues
+            from sqlalchemy import column
+            query_stmt = select(
+                Item.id,
+                Item.task_id,
+                Item.context,
+                Item.fields,
+                Item.source_url,
+                Item.source_name,
+                Item.confidence,
+                Item.created_at
+            )
             total_query = select(func.count()).select_from(Item)
             
             # Apply context filter (using 'context' not 'category')
@@ -951,19 +1153,20 @@ async def api_browse(page: int = 1, limit: int = 20, category: Optional[str] = N
             offset = (page - 1) * limit
             query_stmt = query_stmt.offset(offset).limit(limit)
             result = await session.execute(query_stmt)
-            items = result.scalars().all()
+            rows = result.all()
             
             records = []
-            for item in items:
+            for row in rows:
+                item_id, task_id, context, fields, source_url, source_name, confidence, created_at = row
                 records.append({
-                    "id": item.id,
-                    "name": item.fields.get("name", "Unknown"),
-                    "description": item.fields.get("description", ""),
-                    "category": item.context,  # Use context as category for frontend
-                    "confidence": item.confidence,
-                    "source_url": item.source_url,
-                    "created_at": item.created_at.isoformat() if item.created_at else None,
-                    "data": item.fields
+                    "id": item_id,
+                    "name": fields.get("name", "Unknown") if fields else "Unknown",
+                    "description": fields.get("description", "") if fields else "",
+                    "category": context or "general",
+                    "confidence": confidence or 0.0,
+                    "source_url": source_url or "",
+                    "created_at": created_at.isoformat() if created_at else None,
+                    "data": fields or {}
                 })
             
             return {"records": records, "total": total, "page": page, "limit": limit}
@@ -1240,22 +1443,9 @@ async def websocket_collection(websocket: WebSocket, task_id: str):
 app.include_router(api_router)
 
 
-# ===== STARTUP =====
-
-@app.on_event("startup")
-async def startup_event():
-    """Initialize services on startup"""
-    logger.info("mcp_server_starting")
-    
-    # Initialize RAG engine
-    engine = get_rag_engine()
-    await engine.initialize()
-    
-    logger.info("mcp_server_ready", port=8000)
-
-
 if __name__ == "__main__":
     import uvicorn
+    import os
     
     print("=" * 80)
     print("🚀 ADIS-Core MCP Server")
@@ -1265,21 +1455,18 @@ if __name__ == "__main__":
     print()
     print("Endpoints:")
     print("  GET  /              - Server info")
-    print("  POST /mcp/search    - Search data")
-    print("  POST /mcp/collect   - Collect new data")
-    print("  POST /mcp/stats     - Get statistics")
-    print("  GET  /mcp/tools     - MCP tool definitions")
+    print("  POST /api/sessions  - Create session")
+    print("  GET  /api/sessions  - List sessions")
+    print("  POST /api/mcp/collect - Collect data")
+    print("  POST /api/mcp/generate - RAG query")
     print("  GET  /health        - Health check")
     print()
     print("Documentation: http://localhost:8000/docs")
     print("=" * 80)
     print()
     
-    import os
-    
     # Use PORT from environment (for cloud platforms) or default to 8000
     port = int(os.getenv("PORT", 8000))
     host = os.getenv("HOST", "0.0.0.0")
     
     uvicorn.run(app, host=host, port=port)
-

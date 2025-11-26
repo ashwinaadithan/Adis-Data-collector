@@ -11,7 +11,10 @@ from graph.state import AgentState, CandidateSource
 from config.settings import get_settings
 from utils.logger import get_logger
 from utils.retry import retry_with_backoff
+from utils.retry import retry_with_backoff
 from db.neon_client import save_sources
+from core.model_mesh import get_model_mesh
+import json
 
 logger = get_logger(__name__)
 settings = get_settings()
@@ -44,30 +47,181 @@ class SearchAgent(BaseAgent):
         }
     
     async def act(self, state: AgentState, thought: Dict[str, Any]) -> Any:
-        """Execute search"""
+        """Execute search with 3-step process: Understand -> Search -> Reason"""
         
-        query = thought["query"]
+        raw_query = thought["query"]
         max_sources = thought["max_sources"]
         
-        # Try Tavily first (if available)
+        # Step 1: Understand Query (LLM)
+        try:
+            understanding = await self._understand_query(raw_query)
+            search_query = understanding.get("search_query", raw_query)
+            state.intent.entities = understanding.get("entities", [])
+            logger.info("query_understood", original=raw_query, search=search_query, entities=state.intent.entities)
+        except Exception as e:
+            logger.warning("query_understanding_failed", error=str(e))
+            search_query = raw_query
+
+        # Step 2: Search (Tavily)
+        candidates = []
         if self.tavily_client:
             try:
-                candidates = await self._search_tavily(query, max_sources)
+                candidates = await self._search_tavily(search_query, max_sources * 2) # Get more candidates for filtering
                 if candidates:
                     logger.info("tavily_search_success", count=len(candidates))
-                    return {"method": "tavily", "candidates": candidates}
             except Exception as e:
                 logger.warning("tavily_search_failed", error=str(e))
                 state.add_warning(f"Tavily search failed: {e}")
         
-        # Fallback to dataset registries
-        try:
-            candidates = await self._search_datasets(query, max_sources)
-            logger.info("dataset_search_success", count=len(candidates))
-            return {"method": "datasets", "candidates": candidates}
-        except Exception as e:
-            logger.error("all_search_methods_failed", error=str(e))
+        # Fallback to datasets if Tavily fails or returns few results
+        if len(candidates) < 5:
+            try:
+                dataset_candidates = await self._search_datasets(search_query, max_sources)
+                candidates.extend(dataset_candidates)
+            except Exception as e:
+                logger.error("dataset_search_failed", error=str(e))
+
+        if not candidates:
             return {"method": "failed", "candidates": []}
+
+        # Step 3: Reason over results (LLM)
+        try:
+            reasoning_result = await self._reason_over_results(candidates, state.intent)
+            filtered_candidates = reasoning_result.get("selected_candidates", candidates)
+            state.search_reasoning = reasoning_result.get("reasoning", "No reasoning provided")
+            
+            # Map back to CandidateSource objects (LLM returns dicts)
+            final_candidates = []
+            url_map = {c.url: c for c in candidates}
+            
+            for fc in filtered_candidates:
+                url = fc.get("url")
+                if url in url_map:
+                    candidate = url_map[url]
+                    # Update metadata with LLM insights
+                    candidate.metadata["relevance_reason"] = fc.get("reason", "")
+                    final_candidates.append(candidate)
+            
+            # If LLM filtering failed to map back, use original top N
+            if not final_candidates:
+                final_candidates = candidates[:max_sources]
+                
+            logger.info("reasoning_complete", original_count=len(candidates), final_count=len(final_candidates))
+            # Log individual sources for real-time UI updates
+            for candidate in final_candidates:
+                logger.info(
+                    "source_found",
+                    title=candidate.name,
+                    url=candidate.url,
+                    snippet=candidate.metadata.get("snippet", "")[:200]
+                )
+                
+            return {"method": "llm_reasoning", "selected_candidates": final_candidates[:max_sources]}
+            
+        except Exception as e:
+            logger.warning("reasoning_failed", error=str(e))
+            return {"method": "tavily_raw", "candidates": candidates[:max_sources]}
+
+    async def _understand_query(self, query: str) -> Dict[str, Any]:
+        """Step 1: Transform user query into clean search request"""
+        model_mesh = get_model_mesh()
+        
+        prompt = f"""
+        You are a search query optimizer.
+        USER QUERY: "{query}"
+        
+        TASK:
+        1. Extract core intent (what is the user looking for?)
+        2. Identify entities (product names, brands, specs)
+        3. Create a clean, keyword-focused search query for a search engine.
+        4. Identify constraints (price, location, condition)
+        
+        OUTPUT JSON ONLY:
+        {{
+            "intent": "string",
+            "entities": ["string"],
+            "search_query": "string",
+            "constraints": ["string"]
+        }}
+        """
+        
+        result = await model_mesh.route(
+            task_type="generate",
+            payload={
+                "prompt": prompt,
+                "temperature": 0.2,
+                "max_tokens": 500,
+            }
+        )
+        response = result["result"]
+        
+        try:
+            # Extract JSON from response
+            text = response.strip()
+            if "```json" in text:
+                text = text.split("```json")[1].split("```")[0]
+            elif "```" in text:
+                text = text.split("```")[1].split("```")[0]
+            return json.loads(text)
+        except Exception as e:
+            logger.warning("query_understanding_json_parse_failed", error=str(e))
+            return {"search_query": query}
+
+    async def _reason_over_results(self, candidates: List[CandidateSource], intent: Any) -> Dict[str, Any]:
+        """Step 3: Filter and score search results"""
+        model_mesh = get_model_mesh()
+        
+        # Prepare candidates for LLM
+        candidates_summary = []
+        for i, c in enumerate(candidates[:15]): # Limit to top 15 for context window
+            candidates_summary.append({
+                "id": i,
+                "title": c.name,
+                "url": c.url,
+                "snippet": c.metadata.get("snippet", "")[:200]
+            })
+            
+        prompt = f"""
+        You are a search result analyst.
+        USER INTENT: {intent.query}
+        SEARCH RESULTS:
+        {json.dumps(candidates_summary, indent=2)}
+        
+        TASK:
+        1. Analyze which results are most relevant to the user's intent.
+        2. Filter out irrelevant results (e.g. accessories when searching for main product).
+        3. Select top results that likely contain the required data.
+        
+        OUTPUT JSON ONLY:
+        {{
+            "reasoning": "Brief explanation of selection strategy",
+            "selected_candidates": [
+                {{ "url": "url1", "reason": "why relevant" }},
+                ...
+            ]
+        }}
+        """
+        
+        result = await model_mesh.route(
+            task_type="generate",
+            payload={
+                "prompt": prompt,
+                "temperature": 0.2,
+                "max_tokens": 1000,
+            }
+        )
+        response = result["result"]
+        
+        try:
+            text = response.strip()
+            if "```json" in text:
+                text = text.split("```json")[1].split("```")[0]
+            elif "```" in text:
+                text = text.split("```")[1].split("```")[0]
+            return json.loads(text)
+        except Exception as e:
+            logger.warning("reasoning_json_parse_failed", error=str(e))
+            return {"selected_candidates": []}
     
     async def observe(self, state: AgentState, action_result: Any) -> Dict[str, Any]:
         """Observe and probe discovered sources"""

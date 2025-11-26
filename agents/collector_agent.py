@@ -13,6 +13,7 @@ from graph.state import AgentState, FilteredCandidateSource, ExtractedRecord
 from config.settings import get_settings
 from utils.logger import get_logger
 from utils.retry import retry_with_backoff
+from core.model_mesh import get_model_mesh
 
 logger = get_logger(__name__)
 settings = get_settings()
@@ -117,7 +118,17 @@ class CollectorAgent(BaseAgent):
         # Limit total records (but collect from all sources first)
         filtered_records = filtered_records[:max_records]
         
-        return {"records": filtered_records}
+        # Final Validation: Check relevance with LLM
+        validated_records = await self._validate_records_with_llm(filtered_records, state.intent.query)
+        
+        if len(validated_records) < len(filtered_records):
+            logger.info(
+                "validation_filtered_records", 
+                original=len(filtered_records), 
+                validated=len(validated_records)
+            )
+        
+        return {"records": validated_records}
     
     def _apply_query_filters(
         self,
@@ -130,6 +141,29 @@ class CollectorAgent(BaseAgent):
         
         filtered = []
         query_lower = query.lower()
+        
+        # Extract price filter from query (e.g., "under 50k", "below 2 lakh")
+        price_filter = None
+        price_operator = None  # 'under' or 'above'
+        price_patterns = [
+            (r'(?:under|below|less\s+than)\s+(\d+)\s*k', 1000, 'under'),  # "under 50k"
+            (r'(?:under|below|less\s+than)\s+(\d+)\s*(?:lakh|lac)', 100000, 'under'),  # "under 2 lakh"
+            (r'(?:above|over|more\s+than)\s+(\d+)\s*k', 1000, 'above'),  # "above 50k"
+            (r'(?:above|over|more\s+than)\s+(\d+)\s*(?:lakh|lac)', 100000, 'above'),  # "above 2 lakh"
+            (r'(?:under|below|less\s+than)\s*₹?\s*(\d+)', 1, 'under'),  # "under 50000"
+            (r'(?:above|over|more\s+than)\s*₹?\s*(\d+)', 1, 'above'),  # "above 50000"
+        ]
+        
+        for pattern, multiplier, operator in price_patterns:
+            match = re.search(pattern, query_lower)
+            if match:
+                try:
+                    price_filter = float(match.group(1)) * multiplier
+                    price_operator = operator
+                    logger.info("query_filter_detected", type="price", threshold=price_filter, operator=operator)
+                    break
+                except:
+                    pass
         
         # Extract rating filter from query
         rating_filter = None
@@ -149,6 +183,31 @@ class CollectorAgent(BaseAgent):
                     pass
         
         for record in records:
+            # Apply price filter if detected
+            if price_filter and "price" in record.fields:
+                try:
+                    record_price = float(record.fields["price"])
+                    if price_operator == "under" and record_price > price_filter:
+                        logger.debug(
+                            "record_filtered_by_price",
+                            name=record.fields.get("name", "unknown")[:30],
+                            price=record_price,
+                            threshold=price_filter,
+                            operator=price_operator
+                        )
+                        continue  # Skip this record
+                    elif price_operator == "above" and record_price < price_filter:
+                        logger.debug(
+                            "record_filtered_by_price",
+                            name=record.fields.get("name", "unknown")[:30],
+                            price=record_price,
+                            threshold=price_filter,
+                            operator=price_operator
+                        )
+                        continue  # Skip this record
+                except:
+                    pass  # If price is invalid, keep the record
+            
             # Apply rating filter if detected
             if rating_filter and "rating" in record.fields:
                 try:
@@ -167,6 +226,87 @@ class CollectorAgent(BaseAgent):
             filtered.append(record)
         
         return filtered
+    
+    async def _validate_records_with_llm(
+        self,
+        records: List[ExtractedRecord],
+        query: str,
+    ) -> List[ExtractedRecord]:
+        """Validate that extracted records actually match the user query"""
+        if not records:
+            return []
+            
+        # Group records for batch validation (save tokens)
+        batch_size = 10
+        validated_records = []
+        
+        for i in range(0, len(records), batch_size):
+            batch = records[i:i+batch_size]
+            
+            # Prepare batch for LLM
+            items_to_check = []
+            for j, record in enumerate(batch):
+                items_to_check.append({
+                    "id": j,
+                    "name": record.fields.get("name", "Unknown"),
+                    "description": record.fields.get("description", "")[:100],
+                    "price": record.fields.get("price"),
+                })
+            
+            prompt = f"""
+            You are a data validator.
+            USER QUERY: "{query}"
+            
+            ITEMS TO CHECK:
+            {json.dumps(items_to_check, indent=2)}
+            
+            TASK:
+            1. Check if each item is RELEVANT to the user query.
+            2. Mark "valid": false for accessories, parts, or unrelated items (e.g. laptop bag when searching for laptop).
+            3. Mark "valid": false for items that clearly don't match constraints (e.g. wrong brand).
+            
+            OUTPUT JSON ONLY:
+            [
+                {{ "id": 0, "valid": true }},
+                {{ "id": 1, "valid": false, "reason": "is an accessory" }}
+            ]
+            """
+            
+            try:
+                model_mesh = get_model_mesh()
+                result = await model_mesh.route(
+                    task_type="generate",
+                    payload={
+                        "prompt": prompt,
+                        "max_tokens": 1000,
+                        "temperature": 0.1,
+                        "json_mode": True
+                    },
+                )
+                
+                response_text = result["result"]
+                if "```json" in response_text:
+                    response_text = response_text.split("```json")[1].split("```")[0]
+                elif "```" in response_text:
+                    response_text = response_text.split("```")[1].split("```")[0]
+                    
+                validation_results = json.loads(response_text)
+                
+                # Map back to records
+                valid_indices = {item["id"] for item in validation_results if item.get("valid", True)}
+                
+                for j, record in enumerate(batch):
+                    if j in valid_indices:
+                        validated_records.append(record)
+                    else:
+                        logger.debug("record_rejected_by_llm", name=record.fields.get("name"), query=query)
+                        
+            except Exception as e:
+                logger.warning("validation_failed_batch", error=str(e))
+                # On failure, be permissive and keep records
+                validated_records.extend(batch)
+                
+        return validated_records
     
     async def observe(self, state: AgentState, action_result: Any) -> Dict[str, Any]:
         """Observe collection results"""
@@ -761,6 +901,82 @@ class CollectorAgent(BaseAgent):
         
         return []
     
+    async def _extract_with_llm(
+        self,
+        html_content: str,
+        required_fields: List[str],
+        site_type: str,
+    ) -> List[Dict[str, Any]]:
+        """
+        Extract data using LLM (Smart Parser)
+        
+        Uses a lightweight model to parse simplified HTML into structured JSON.
+        """
+        try:
+            # 1. Simplify HTML (remove scripts, styles, comments)
+            soup = BeautifulSoup(html_content, 'html.parser')
+            for tag in soup(['script', 'style', 'svg', 'noscript', 'iframe', 'header', 'footer', 'nav']):
+                tag.decompose()
+            
+            # Get text content with some structure preserved
+            # We use a custom separator to keep block elements distinct
+            clean_html = soup.get_text(separator='\n', strip=True)[:15000]  # Limit context window
+            
+            # 2. Construct Prompt
+            fields_str = ", ".join(required_fields)
+            prompt = f"""
+            You are a precise data extraction agent.
+            
+            TASK: Extract the following fields: [{fields_str}]
+            SOURCE: The text content below is from a {site_type} website.
+            
+            INSTRUCTIONS:
+            1. Return ONLY a valid JSON list of objects.
+            2. Each object must have keys: {fields_str}.
+            3. If a field is missing, use null.
+            4. Do not include "Add to cart", "Menu", or other UI text in descriptions.
+            5. Extract numerical values as numbers where possible (e.g. price).
+            
+            CONTENT:
+            {clean_html}
+            
+            JSON OUTPUT:
+            """
+            
+            # 3. Call LLM
+            model_mesh = get_model_mesh()
+            result = await model_mesh.route(
+                task_type="generate",
+                payload={
+                    "prompt": prompt,
+                    "max_tokens": 2000,
+                    "temperature": 0.1,  # Low temperature for precision
+                    "json_mode": True,   # Enforce JSON if supported
+                },
+            )
+            
+            response_text = result["result"]
+            
+            # 4. Parse JSON
+            # Handle potential markdown code blocks
+            if "```json" in response_text:
+                response_text = response_text.split("```json")[1].split("```")[0]
+            elif "```" in response_text:
+                response_text = response_text.split("```")[1].split("```")[0]
+                
+            data = json.loads(response_text.strip())
+            
+            if isinstance(data, dict):
+                data = [data]
+                
+            logger.info("llm_extraction_success", count=len(data))
+            return data
+            
+        except Exception as e:
+            logger.error("llm_extraction_failed", error=str(e))
+            return []
+
+
     def _extract_from_element_enhanced(
         self,
         element,
@@ -774,6 +990,33 @@ class CollectorAgent(BaseAgent):
         """
         import re
         extracted = {}
+        
+        # ========== URL (Specific Item Link) ==========
+        # Try to find the specific link to this item
+        item_link = None
+        
+        # Check if element itself is a link
+        if element.name == 'a' and element.get('href'):
+            item_link = element.get('href')
+        else:
+            # Look for link inside
+            # Prioritize links in title/name
+            link_selectors = [
+                'a.product-link', 'a.title', 'h2 a', 'h3 a', '.name a',
+                'a[itemprop="url"]', 'a'
+            ]
+            for selector in link_selectors:
+                link_elem = element.select_one(selector)
+                if link_elem and link_elem.get('href'):
+                    item_link = link_elem.get('href')
+                    break
+        
+        if item_link:
+            # Normalize URL (handle relative paths)
+            # Note: We don't have base URL here easily, but we can try to guess or leave it relative
+            # The caller might need to resolve it against source.source.url
+            extracted['url'] = item_link
+            extracted['link'] = item_link
         
         # ========== NAME/TITLE ==========
         if 'name' in required_fields or not required_fields:
@@ -1520,7 +1763,7 @@ class CollectorAgent(BaseAgent):
             # Build prompt for LLM extraction (GENERIC - not domain-specific)
             fields_str = ", ".join(required_fields) if required_fields else "all relevant fields"
             prompt = f"""You are a data extraction assistant. Extract structured data from the following article.
-
+            
 REQUIRED FIELDS: {fields_str}
 MAXIMUM RECORDS: {max_records}
 USER QUERY: {query}
@@ -1532,14 +1775,15 @@ INSTRUCTIONS:
 1. Extract ONLY data that matches the user query: "{query}"
 2. Return a valid JSON array of objects
 3. Each object MUST have the required fields: {fields_str}
-4. Only include actual data from the article, NO placeholder values
-5. If a field contains a number, return it as a number (not string)
-6. Keep descriptions concise (1-3 sentences)
+4. IMPORTANT: Extract the specific URL/link for each item if available in the text/attributes.
+5. Only include actual data from the article, NO placeholder values
+6. If a field contains a number, return it as a number (not string)
+7. Keep descriptions concise (1-3 sentences)
 
 Return ONLY the JSON array, no other text:
 [
-  {{"{required_fields[0] if required_fields else 'field1'}": "value1", "{required_fields[1] if len(required_fields) > 1 else 'field2'}": "value2"}},
-  {{"{required_fields[0] if required_fields else 'field1'}": "value3", "{required_fields[1] if len(required_fields) > 1 else 'field2'}": "value4"}}
+  {{"{required_fields[0] if required_fields else 'field1'}": "value1", "url": "http://..."}},
+  ...
 ]"""
             
             # Call EC2 LLM

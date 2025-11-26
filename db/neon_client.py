@@ -7,7 +7,7 @@ from datetime import datetime
 from sqlalchemy import select, update, and_
 from sqlalchemy.dialects.postgresql import insert
 from core.db import get_session
-from db.models import Source, Item, Provenance, Trace
+from db.models import Source, Item, Provenance, Trace, Session
 from graph.state import AgentState, CandidateSource
 from utils.logger import get_logger
 
@@ -38,29 +38,28 @@ async def save_sources(
                     probe_headers=source.probe_headers,
                     has_json_ld=source.has_json_ld,
                     has_schema_org=source.has_schema_org,
-                    metadata=source.metadata,  # ✅ Use metadata
+                    meta_data=source.metadata,
                     discovered_at=source.discovered_at,
                 )
                 session.add(db_source)
-            
-            # Flush to get IDs
-            await session.flush()
-            
-            # Extract IDs
-            source_ids = [s.id for s in session.new]
+                await session.flush()
+                source_ids.append(db_source.id)
     
     logger.info("sources_saved", count=len(source_ids))
     return source_ids
 
 
-async def save_items(items: List[Dict[str, Any]]) -> List[int]:
-    """Save collected items to database"""
+async def save_items(item_data_list: List[Dict[str, Any]]) -> List[int]:
+    """Batch insert items to NeonDB"""
+    
+    if not item_data_list:
+        return []
     
     item_ids = []
     
     async with get_session() as session:
         async with session.begin():
-            for item_data in items:
+            for item_data in item_data_list:
                 db_item = Item(**item_data)
                 session.add(db_item)
                 await session.flush()
@@ -92,7 +91,7 @@ async def save_trace(state: AgentState):
         async with session.begin():
             stmt = insert(Trace).values(
                 task_id=state.task_id,
-                trace_id=state.trace_id,
+                trace_id=str(state.task_id),
                 intent=state.intent.dict(),
                 agent_trace=state.agent_trace,
                 status=state.status,
@@ -171,7 +170,7 @@ async def get_sources_by_context(context: str) -> List[Dict[str, Any]]:
     async with get_session() as session:
         stmt = (
             select(Source)
-            .where(Source.metadata["context"].astext == context)
+            .where(Source.meta_data["context"].astext == context)
             .order_by(Source.trust_score.desc())
         )
         result = await session.execute(stmt)
@@ -215,3 +214,80 @@ async def get_context_stats() -> List[Dict[str, Any]]:
             }
             for row in rows
         ]
+
+
+# ===== SESSION MANAGEMENT =====
+
+async def create_session(title: str) -> str:
+    """Create a new session"""
+    import uuid
+    session_id = str(uuid.uuid4())
+    
+    async with get_session() as session:
+        async with session.begin():
+            db_session = Session(
+                id=session_id,
+                title=title,
+            )
+            session.add(db_session)
+    
+    logger.info("session_created", session_id=session_id, title=title)
+    return session_id
+
+
+async def get_sessions(limit: int = 20, offset: int = 0) -> List[Dict[str, Any]]:
+    """Get recent sessions"""
+    async with get_session() as session:
+        stmt = (
+            select(Session)
+            .order_by(Session.updated_at.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+        result = await session.execute(stmt)
+        sessions = result.scalars().all()
+        
+        return [
+            {
+                "id": s.id,
+                "title": s.title,
+                "created_at": s.created_at.isoformat() if s.created_at else None,
+                "updated_at": s.updated_at.isoformat() if s.updated_at else None,
+            }
+            for s in sessions
+        ]
+
+
+async def get_session_items(session_id: str) -> List[Dict[str, Any]]:
+    """Get all items for a session"""
+    async with get_session() as session:
+        try:
+            stmt = (
+                select(Item)
+                .where(Item.session_id == session_id)
+                .order_by(Item.created_at.desc())
+            )
+            result = await session.execute(stmt)
+            items = result.scalars().all()
+            
+            return [
+                {
+                    "id": item.id,
+                    "context": item.context,
+                    "fields": item.fields,
+                    "source_url": item.source_url,
+                    "source_name": item.source_name,
+                    "confidence": item.confidence,
+                    "scraped_at": item.scraped_at.isoformat() if item.scraped_at else None,
+                }
+                for item in items
+            ]
+        except Exception as e:
+            error_str = str(e)
+            # Check if error is about missing column
+            if "session_id" in error_str and ("does not exist" in error_str or "UndefinedColumnError" in error_str):
+                logger.warning("session_id_column_missing", table="items", error=error_str)
+                # Return empty list if column doesn't exist yet
+                return []
+            # Re-raise other errors
+            raise

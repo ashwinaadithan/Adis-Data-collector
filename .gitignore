@@ -365,3 +365,6 @@ screenshots/
 # End of .gitignore
 # ============================================
 
+
+# Exception for frontend api
+!frontend/frontend/src/lib/api.js

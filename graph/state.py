@@ -15,6 +15,7 @@ class Intent(BaseModel):
     context: str = "general"
     required_fields: List[str] = Field(default_factory=list)
     filters: Dict[str, Any] = Field(default_factory=dict)
+    entities: List[str] = Field(default_factory=list)
     max_sources: int = 10
     max_records: int = 100
 
@@ -25,7 +26,7 @@ class CandidateSource(BaseModel):
     url: str
     source_type: str  # "api", "html", "json", "dataset"
     trust_score: float = 0.7
-    metadata: Dict[str, Any] = Field(default_factory=dict)  # ✅ Changed from 'meta'
+    metadata: Dict[str, Any] = Field(default_factory=dict)
     probe_status: Optional[int] = None
     probe_headers: Dict[str, str] = Field(default_factory=dict)
     has_json_ld: bool = False
@@ -52,51 +53,39 @@ class ExtractedRecord(BaseModel):
     fields: Dict[str, Any]
     source_url: str
     source_name: str
-    scraped_at: datetime = Field(default_factory=datetime.utcnow)
+    extraction_method: str = "unknown"
     data_hash: str = ""
-    raw_payload_link: Optional[str] = None
-    extraction_method: str = "unknown"  # "api", "html", "playwright"
+    scraped_at: datetime = Field(default_factory=datetime.utcnow)
+    session_id: Optional[str] = None  # Link to session
     
-    def __init__(self, **data):
-        super().__init__(**data)
-        if not self.data_hash:
-            self.data_hash = self._compute_hash()
-    
-    def _compute_hash(self) -> str:
-        """Compute deterministic hash of fields"""
-        canonical = json.dumps(self.fields, sort_keys=True)
-        return hashlib.sha256(canonical.encode()).hexdigest()[:16]
+    @validator("data_hash", always=True)
+    def compute_hash(cls, v, values):
+        if not v and "fields" in values:
+            content = json.dumps(values["fields"], sort_keys=True)
+            return hashlib.sha256(content.encode()).hexdigest()
+        return v
 
 
 class VerifiedRecord(BaseModel):
-    """Validated and scored record"""
+    """Verified data record with confidence scoring"""
     record: ExtractedRecord
     confidence: float
-    consensus_score: float
-    trust_weight: float
-    verifier_bonus: float
-    supporting_sources: List[str] = Field(default_factory=list)
+    consensus_score: float = 0.0
+    trust_weight: float = 0.7
     needs_review: bool = False
-    publish_to_rag: bool = False
+    publish_to_rag: bool = True
     neon_id: Optional[int] = None
-    vector_id: Optional[str] = None
-    
-    @validator("confidence")
-    def validate_confidence(cls, v):
-        """Ensure confidence is in valid range"""
-        return max(0.0, min(1.0, v))
+    milvus_id: Optional[str] = None
 
 
 class AgentState(BaseModel):
-    """
-    Shared state passed between agents
-    CRITICAL: Must be serializable/deserializable via parse_obj
-    """
+    """Complete agent state for LangGraph"""
     task_id: str
-    trace_id: str
+    session_id: Optional[str] = None  # Link to session
     intent: Intent
+    search_reasoning: Optional[str] = None
     
-    # Pipeline data
+    # Agent outputs
     candidate_sources: List[CandidateSource] = Field(default_factory=list)
     filtered_sources: List[FilteredCandidateSource] = Field(default_factory=list)
     extracted_records: List[ExtractedRecord] = Field(default_factory=list)

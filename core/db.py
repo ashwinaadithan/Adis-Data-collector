@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import NullPool, AsyncAdaptedQueuePool
 from sqlalchemy.orm import declarative_base
+from sqlalchemy import text
 from config.settings import get_settings
 from utils.logger import get_logger
 
@@ -31,8 +32,16 @@ def get_engine() -> AsyncEngine:
     """Get or create async engine (singleton)"""
     global _engine
     if _engine is None:
+        # Ensure the URL uses the async driver (asyncpg)
+        db_url = settings.neon_database_url
+        if db_url.startswith("postgresql://"):
+            db_url = db_url.replace("postgresql://", "postgresql+asyncpg://", 1)
+        elif not db_url.startswith("postgresql+asyncpg://"):
+            # If it's already asyncpg or another async driver, keep it
+            pass
+        
         _engine = create_async_engine(
-            settings.neon_database_url,
+            db_url,
             poolclass=AsyncAdaptedQueuePool,
             pool_size=settings.db_pool_size,
             max_overflow=settings.db_max_overflow,
@@ -45,7 +54,7 @@ def get_engine() -> AsyncEngine:
                 "command_timeout": 60,
             },
         )
-        logger.info("async_engine_created", pool_size=settings.db_pool_size)
+        logger.info("async_engine_created", pool_size=settings.db_pool_size, url=db_url.split('@')[0] + '@***')
     return _engine
 
 
@@ -96,6 +105,7 @@ async def init_db() -> None:
         Trace,
         Feedback,
         ModelMetric,
+        Session,
     )
     
     engine = get_engine()
@@ -104,6 +114,42 @@ async def init_db() -> None:
         logger.info("creating_database_tables")
         await conn.run_sync(Base.metadata.create_all)
         logger.info("database_tables_created")
+        
+        # Migration: Add session_id column if it doesn't exist
+        try:
+            await conn.execute(text("""
+                DO $$ 
+                BEGIN
+                    IF NOT EXISTS (
+                        SELECT 1 FROM information_schema.columns 
+                        WHERE table_name='items' AND column_name='session_id'
+                    ) THEN
+                        ALTER TABLE items ADD COLUMN session_id VARCHAR(100);
+                        CREATE INDEX IF NOT EXISTS idx_items_session_id ON items(session_id);
+                    END IF;
+                END $$;
+            """))
+            logger.info("database_migration_completed", migration="session_id_column")
+        except Exception as e:
+            logger.warning("database_migration_failed", error=str(e), migration="session_id_column")
+        
+        # Migration: Fix extraction_method column length if it's too short
+        try:
+            await conn.execute(text("""
+                DO $$ 
+                BEGIN
+                    IF EXISTS (
+                        SELECT 1 FROM information_schema.columns 
+                        WHERE table_name='items' AND column_name='extraction_method'
+                        AND character_maximum_length < 50
+                    ) THEN
+                        ALTER TABLE items ALTER COLUMN extraction_method TYPE VARCHAR(50);
+                    END IF;
+                END $$;
+            """))
+            logger.info("database_migration_completed", migration="extraction_method_column_length")
+        except Exception as e:
+            logger.warning("database_migration_failed", error=str(e), migration="extraction_method_column_length")
 
 
 async def drop_db() -> None:
@@ -121,7 +167,7 @@ async def check_db_health() -> dict:
     try:
         async with get_session() as session:
             async with session.begin():
-                result = await session.execute("SELECT 1")
+                result = await session.execute(text("SELECT 1"))
                 row = result.scalar()
                 
                 if row == 1:

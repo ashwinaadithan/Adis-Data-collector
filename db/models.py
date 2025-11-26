@@ -17,6 +17,16 @@ from sqlalchemy.dialects.postgresql import JSONB
 from core.db import Base
 
 
+class Session(Base):
+    """Collection sessions (like ChatGPT conversations)"""
+    __tablename__ = "sessions"
+    
+    id = Column(String(100), primary_key=True)
+    title = Column(String(255), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
 class Source(Base):
     """Verified data sources"""
     __tablename__ = "sources"
@@ -31,14 +41,12 @@ class Source(Base):
     probe_headers = Column(JSONB)
     has_json_ld = Column(Boolean, default=False)
     has_schema_org = Column(Boolean, default=False)
-    meta_data = Column("metadata", JSONB)  # ✅ FIXED — attribute renamed, column kept
+    meta_data = Column("metadata", JSONB)
     discovered_at = Column(DateTime, default=datetime.utcnow)
     
     __table_args__ = (
         Index("idx_sources_task_id", "task_id"),
-        Index("idx_sources_url", "url", postgresql_using="hash"),
     )
-
 
 
 class Item(Base):
@@ -47,29 +55,31 @@ class Item(Base):
     
     id = Column(Integer, primary_key=True, autoincrement=True)
     task_id = Column(String(100), nullable=False, index=True)
-    context = Column(String(100), nullable=False, index=True)
+    session_id = Column(String(100), index=True)
+    context = Column(String(500))
     fields = Column(JSONB, nullable=False)
-    source_url = Column(Text, nullable=False)
-    source_name = Column(String(255))
-    data_hash = Column(String(32), nullable=False, index=True)
-    confidence = Column(Float, nullable=False, index=True)
-    consensus_score = Column(Float)
-    trust_weight = Column(Float)
-    needs_review = Column(Boolean, default=False, index=True)
-    published = Column(Boolean, default=False, index=True)
-    vector_id = Column(String(100), index=True)
-    extraction_method = Column(String(50))
-    scraped_at = Column(DateTime, default=datetime.utcnow)
+    source_url = Column(Text)
+    source_name = Column(String(500))
+    data_hash = Column(String(64), unique=True, index=True)
+    confidence = Column(Float, default=0.0)
+    consensus_score = Column(Float, default=0.0)
+    trust_weight = Column(Float, default=0.7)
+    needs_review = Column(Boolean, default=False)
+    published = Column(Boolean, default=False)
+    extraction_method = Column(String(100))  # Increased from 32 to 100
+    vector_id = Column(String(100))
+    scraped_at = Column(DateTime)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     
     __table_args__ = (
-        Index("idx_items_context_published", "context", "published"),
+        Index("idx_items_task_id", "task_id"),
+        Index("idx_items_session_id", "session_id"),
         Index("idx_items_confidence", "confidence"),
     )
 
 
 class Provenance(Base):
-    """Audit trail for data provenance"""
+    """Data provenance tracking"""
     __tablename__ = "provenance"
     
     id = Column(Integer, primary_key=True, autoincrement=True)

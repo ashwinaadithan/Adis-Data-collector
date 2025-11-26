@@ -420,28 +420,29 @@ class StorageAgent(BaseAgent):
         # Phase 1: Batch insert to NeonDB
         try:
             item_data_list = [
-                {
-                    "task_id": state.task_id,
-                    "context": state.intent.context,
-                    "fields": verified.record.fields,
-                    "source_url": verified.record.source_url,
-                    "source_name": verified.record.source_name,
-                    "data_hash": verified.record.data_hash,
-                    "confidence": verified.confidence,
-                    "consensus_score": verified.consensus_score,
-                    "trust_weight": verified.trust_weight,
-                    "needs_review": verified.needs_review,
-                    "published": verified.publish_to_rag,
-                    "extraction_method": verified.record.extraction_method,
-                    "scraped_at": verified.record.scraped_at,
-                }
-                for verified in verified_records
-            ]
+            {
+                "task_id": state.task_id,
+                "session_id": getattr(state, "session_id", None),
+                "context": state.intent.context,
+                "fields": verified.record.fields,
+                "source_url": verified.record.source_url,
+                "source_name": verified.record.source_name,
+                "data_hash": verified.record.data_hash,
+                "confidence": verified.confidence,
+                "consensus_score": verified.consensus_score,
+                "trust_weight": verified.trust_weight,
+                "needs_review": verified.needs_review,
+                "published": verified.publish_to_rag,
+                "extraction_method": verified.record.extraction_method,
+                "scraped_at": verified.record.scraped_at,
+            }
+            for verified in deduplicated
+        ]
             
             neon_ids = await save_items(item_data_list)
             
             # Map neon_ids to verified records
-            for i, verified in enumerate(verified_records):
+            for i, verified in enumerate(deduplicated): # Changed from verified_records to deduplicated
                 if i < len(neon_ids):
                     verified.neon_id = neon_ids[i]
                     persisted.append(verified)
